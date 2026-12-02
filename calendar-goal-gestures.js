@@ -1,8 +1,9 @@
-import { calendarGoalBounds, calendarRangeFromBounds, adjustCalendarBounds } from './calendar-goal-edit.js?v=calendar-edit-2';
+import { calendarGoalBounds, calendarRangeFromBounds, adjustCalendarBounds } from './calendar-goal-edit.js?v=calendar-untimed-drag-1';
 import { goalScheduleSegments } from './goal-schedule.js?v=calendar-edit-2';
 
 let suppressClickUntil = 0;
 let cancelActive = null;
+let cancelUntimed = null;
 export function consumeCalendarGestureClick(event) {
   if (performance.now() > suppressClickUntil || !event.target.closest('#calendarCanvas')) return false;
   event.preventDefault();
@@ -136,5 +137,91 @@ export function bindCalendarGoalGestures({ grid, getGoal, onChange, onBegin = ()
     window.addEventListener('blur',cancel);
     scroll.addEventListener('scroll',onScroll,{passive:true});
     if(touch && mode==='move') timer=setTimeout(start,350);
+  });
+}
+
+export function bindUntimedCalendarGoalGestures({ root, getGoal, onChange, onBegin = () => {} }) {
+  cancelUntimed?.();
+  if (!root) return;
+  root.addEventListener('dragstart',event => {if(event.target.closest('.calendar-untimed-goal'))event.preventDefault();});
+  root.addEventListener('pointerdown',event => {
+    const card = event.target.closest('.calendar-untimed-goal');
+    if (!card || event.button !== 0 || !event.isPrimary) return;
+    cancelUntimed?.();
+    suppressClickUntil = 0;
+    const goal = getGoal(card.dataset.calendarGoalOpen);
+    if (!goal || calendarGoalBounds(goal)) return;
+    const occurrenceDate = card.dataset.occurrenceDate || goal.date;
+    const original = JSON.stringify(goal), pointerId = event.pointerId, touch = event.pointerType === 'touch';
+    const dayCells = [...root.querySelectorAll('[data-untimed-date], [data-month-date]')];
+    const headers = [...root.querySelectorAll('[data-week-date]')];
+    const layout = root.closest('.calendar-timed-layout');
+    const scroll = card.closest('.calendar-untimed-day') || root;
+    const initialScrollTop = scroll.scrollTop;
+    let active = false, swiping = false, timer, ghost, highlighted, targetDate = null;
+    const point = (x,y) => {
+      const visible = root.getBoundingClientRect();
+      if(x<visible.left || x>=visible.right || y<visible.top || y>=visible.bottom)return null;
+      if(layout) {
+        const bounds = layout.getBoundingClientRect();
+        if(y<bounds.top || y>=bounds.bottom)return null;
+        const index = headers.findIndex(cell=>{const rect=cell.getBoundingClientRect();return x>=rect.left && x<rect.right;});
+        return index<0 ? null : dayCells.find(cell=>cell.dataset.untimedDate===headers[index].dataset.weekDate);
+      }
+      return dayCells.find(cell=>{const rect=cell.getBoundingClientRect();return x>=rect.left && x<rect.right && y>=rect.top && y<rect.bottom;}) || null;
+    };
+    const update = (x,y) => {
+      highlighted?.classList.remove('is-untimed-drop-target');
+      highlighted = point(x,y);
+      targetDate = highlighted?.dataset.untimedDate || highlighted?.dataset.monthDate || null;
+      highlighted?.classList.add('is-untimed-drop-target');
+      ghost.style.left = `${Math.max(8,Math.min(x+12,window.innerWidth-ghost.offsetWidth-8))}px`;
+      ghost.style.top = `${Math.max(8,Math.min(y+12,window.innerHeight-ghost.offsetHeight-8))}px`;
+      ghost.lastChild.textContent = targetDate ? `${targetDate.split('-').reverse().join('.')} · Без времени` : 'Отпустите над нужным днём';
+    };
+    const start = () => {
+      if(active || !root.isConnected)return;
+      active = true;clearTimeout(timer);onBegin();
+      root.classList.add('is-dragging-untimed');card.classList.add('is-drag-source');
+      ghost = document.createElement('div');ghost.className='calendar-untimed-drag-preview';
+      ghost.style.setProperty('--event-color',getComputedStyle(card).getPropertyValue('--event-color'));
+      const title=document.createElement('strong'),date=document.createElement('span');
+      title.textContent=goal.title;ghost.append(title,date);document.body.append(ghost);
+      card.setPointerCapture?.(pointerId);
+      update(event.clientX,event.clientY);
+    };
+    const cleanup = () => {
+      clearTimeout(timer);ghost?.remove();highlighted?.classList.remove('is-untimed-drop-target');
+      root.classList.remove('is-dragging-untimed');card.classList.remove('is-drag-source');
+      window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',finish);
+      window.removeEventListener('pointercancel',cancelPointer);window.removeEventListener('keydown',keydown);window.removeEventListener('blur',cancel);
+      if(card.hasPointerCapture?.(pointerId))card.releasePointerCapture(pointerId);
+      if(active || swiping)suppressClickUntil=performance.now()+600;
+      cancelUntimed=null;
+    };
+    const cancel = () => cleanup();
+    const cancelPointer = e => {if(e.pointerId===pointerId)cancel();};
+    const keydown = e => {if(e.key==='Escape'){e.preventDefault();cancel();}};
+    const move = e => {
+      if(e.pointerId!==pointerId)return;
+      if(!root.isConnected)return cancel();
+      const distance=Math.hypot(e.clientX-event.clientX,e.clientY-event.clientY);
+      if(!active && touch && (swiping || distance>8)) {
+        swiping=true;clearTimeout(timer);scroll.scrollTop=initialScrollTop-(e.clientY-event.clientY);e.preventDefault();return;
+      }
+      if(!active && !touch && distance>=5)start();
+      if(active){e.preventDefault();update(e.clientX,e.clientY);}
+    };
+    const finish = e => {
+      if(e.pointerId!==pointerId)return;
+      if(active){e.preventDefault();update(e.clientX,e.clientY);}
+      const destination = active && root.isConnected && targetDate!==occurrenceDate ? targetDate : null;
+      cleanup();
+      if(destination)onChange({goalId:goal.id,occurrenceDate,range:{date:destination},mode:'move',untimed:true,original});
+    };
+    cancelUntimed=cancel;
+    window.addEventListener('pointermove',move,{passive:false});window.addEventListener('pointerup',finish);
+    window.addEventListener('pointercancel',cancelPointer);window.addEventListener('keydown',keydown);window.addEventListener('blur',cancel);
+    if(touch)timer=setTimeout(start,350);
   });
 }

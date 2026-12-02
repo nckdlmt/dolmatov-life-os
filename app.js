@@ -5,9 +5,9 @@ import { goalSchedule, goalScheduleError, goalScheduleRange, goalScheduleSegment
   isRecurringGoal, recurrenceLabel, occursOnDate, defaultOccurrenceDate, goalOccurrence,
   setOccurrenceDone, goalCalendarOccurrences, matchingGoalCopies, mergeGoalCopies, restoreMergedGoalCopies
 } from "./goal-schedule.js?v=calendar-edit-2";
-import { editCalendarGoal, deleteCalendarGoal, reclassifyCalendarGoal } from "./calendar-goal-edit.js?v=calendar-classification-1";
+import { editCalendarGoal, deleteCalendarGoal, reclassifyCalendarGoal } from "./calendar-goal-edit.js?v=calendar-untimed-drag-1";
 import { layoutCalendarEvents, calendarOverlapGeometry } from "./calendar-event-layout.js?v=calendar-labels-2";
-import { bindCalendarGoalGestures, consumeCalendarGestureClick } from "./calendar-goal-gestures.js?v=calendar-edit-2";
+import { bindCalendarGoalGestures, bindUntimedCalendarGoalGestures, consumeCalendarGestureClick } from "./calendar-goal-gestures.js?v=calendar-untimed-drag-1";
 import { renderRecurrenceControls, bindRecurrenceControls, readRecurrence, recurrenceError } from "./recurrence-ui.js?v=calendar-edit-2";
 import {
   canDropInitiativeOnDirection,
@@ -1698,6 +1698,8 @@ function renderCalendar() {
   bindCalendarSlotSelection();
   bindCalendarGoalGestures({ grid:qs('.calendar-grid'), getGoal:id=>state.goals.find(goal=>goal.id===id),
     onBegin:()=>{closeCalendarEventPopover();closeCalendarGoalComposer();}, onChange:requestCalendarGoalChange });
+  bindUntimedCalendarGoalGestures({root:qs('.calendar-timed-layout'),getGoal:id=>state.goals.find(goal=>goal.id===id),
+    onBegin:()=>{closeCalendarEventPopover();closeCalendarGoalComposer();},onChange:requestCalendarGoalChange});
   scrollCalendarToHour(5);
 }
 
@@ -1711,7 +1713,7 @@ function requestCalendarGoalChange(change, onApplied) {
   const formatDate = key=>dateFromKey(key).toLocaleDateString('ru-RU',{day:'numeric',month:'long'});
   dialog.innerHTML = `<h3 id="calendarChangeTitle">${change.classification ? 'Изменить раздел цели' : change.mode==='move'?'Перенести цель':'Изменить время'}</h3>
     <p class="calendar-change-title">${escapeHtml(goal.title)}</p>
-    <p>${change.classification ? escapeHtml(change.classificationLabel) : `${escapeHtml(formatDate(change.range.date))} · ${escapeHtml(goalScheduleRange(change.range))}`}</p>
+    <p>${change.classification ? escapeHtml(change.classificationLabel) : `${escapeHtml(formatDate(change.range.date))} · ${change.untimed ? 'Без времени' : escapeHtml(goalScheduleRange(change.range))}`}</p>
     ${recurring ? `<p>Какие повторения изменить?</p><div class="calendar-change-options">
       <button type="button" data-calendar-scope="one"><strong>Только это событие</strong><span>Станет отдельной целью без повторения</span></button>
       <button type="button" data-calendar-scope="future"><strong>Это и последующие</strong><span>Прошлые события останутся без изменений</span></button>
@@ -2689,6 +2691,8 @@ function renderMonthCalendar() {
     </div>
   `;
   bindCalendarEventActions();
+  bindUntimedCalendarGoalGestures({root:qs('.month-calendar'),getGoal:id=>state.goals.find(goal=>goal.id===id),
+    onBegin:()=>{closeCalendarEventPopover();closeCalendarGoalComposer();},onChange:requestCalendarGoalChange});
 }
 
 function renderMonthEvent(event) {

@@ -93,8 +93,10 @@ function shiftedSeries(goal, occurrenceDate, range, future) {
   const changed = calendarGoalBounds(range);
   const days = Math.round((dateMinute(range.date) - dateMinute(occurrenceDate)) / DAY);
   const newDate = future ? range.date : shiftDate(goal.date,days);
-  const start = dateMinute(newDate) + changed.start - dateMinute(range.date);
-  const updated = cleanSeriesBackups({ ...goal, ...calendarRangeFromBounds({start,end:start+changed.end-changed.start}),
+  const start = dateMinute(newDate) + (changed ? changed.start - dateMinute(range.date) : 0);
+  const schedule = changed ? calendarRangeFromBounds({start,end:start+changed.end-changed.start})
+    : {date:newDate,endDate:repeatedGoalEndDate(goal,newDate)};
+  const updated = cleanSeriesBackups({ ...goal, ...schedule,
     recurrence: { ...goal.recurrence, anchorDate:shiftDate(goal.recurrence.anchorDate || goal.date,days) },
     ...dateState(goal,date => !future || date >= occurrenceDate,days) });
   if (goal.recurrence.until) updated.recurrence.until = shiftDate(goal.recurrence.until,days);
@@ -115,7 +117,8 @@ function shiftedSeries(goal, occurrenceDate, range, future) {
     updated.recurrence.anchorDate = anchor.toISOString().slice(0,10);
     if (!future) {
       const base = dateMinute(updated.recurrence.anchorDate) + start - dateMinute(newDate);
-      Object.assign(updated,calendarRangeFromBounds({start:base,end:base+changed.end-changed.start}));
+      Object.assign(updated,changed ? calendarRangeFromBounds({start:base,end:base+changed.end-changed.start})
+        : {date:updated.recurrence.anchorDate,endDate:repeatedGoalEndDate(goal,updated.recurrence.anchorDate)});
     }
   }
   return updated;
@@ -123,9 +126,12 @@ function shiftedSeries(goal, occurrenceDate, range, future) {
 
 // Immutable transaction: a cancelled dialog never changes a goal, and a detached
 // occurrence is excluded from its original series before it becomes standalone.
-export function editCalendarGoal(goals, { goalId, occurrenceDate, range, scope = 'one', newId }) {
+export function editCalendarGoal(goals, { goalId, occurrenceDate, range, scope = 'one', newId, untimed = false }) {
   const original = goals.find(goal => goal.id === goalId);
-  if (!original || !calendarGoalBounds(range)) throw new Error('Цель или выбранное время недоступны.');
+  const validDate = /^\d{4}-\d{2}-\d{2}$/.test(range?.date || '') && Number.isFinite(dateMinute(range.date)) && dateKey(dateMinute(range.date)) === range.date;
+  if (!original || (untimed ? !validDate || Boolean(calendarGoalBounds(original)) : !calendarGoalBounds(range))) throw new Error('Цель или выбранная дата недоступны.');
+  // A drop from the untimed strip changes the date only, even above hourly cells.
+  if (untimed) range = {date:range.date,endDate:repeatedGoalEndDate(original,range.date)};
   const goal = structuredClone(original);
   if (!isRecurringGoal(goal)) return goals.map(item => item.id === goalId ? { ...goal, ...range } : item);
   if (!occursOnDate(goal,occurrenceDate)) throw new Error('Это повторение уже изменилось. Обновите календарь.');

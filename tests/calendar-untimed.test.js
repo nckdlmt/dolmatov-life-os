@@ -20,7 +20,7 @@ function setup(goals,mode='seven') {
     qs:id=>nodes[id] || {},calendarVisibleDays:()=>mode==='day'?[days[1]]:days,
     formatCalendarTitle:()=>'',formatMonthYear:()=>'',layoutCalendarEvents:e=>e,
     renderCalendarEvent:e=>`<div class="timed">${e.title}</div>`,renderMonthEvent:e=>`<div class="timed">${e.title}</div>`,
-    bindCalendarEventActions(){},bindCalendarSlotSelection(){},bindCalendarGoalGestures(){},scrollCalendarToHour(){},requestCalendarGoalChange(){},
+    bindCalendarEventActions(){},bindCalendarSlotSelection(){},bindCalendarGoalGestures(){},bindUntimedCalendarGoalGestures(){},scrollCalendarToHour(){},requestCalendarGoalChange(){},
     dateKey,startOfDay,addDays,getWeekStart:d=>addDays(d,-(d.getDay()+6)%7),createCalendarDay:d=>({label:'День'}),getToday:()=>new Date(2026,10,25)
   });
   for(const name of ['timeToCalendarValue','goalHasScheduledTime','calendarEventFromGoal','calendarEventsByDate','calendarUntimedGoalsByDate','renderUntimedCalendarGoal','renderUntimedCalendarStrip','renderCalendar','renderMonthCalendar']) vm.runInContext(extract(name),ctx);
