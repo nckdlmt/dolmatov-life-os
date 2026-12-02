@@ -4790,7 +4790,7 @@ button.checkbox {
   position: fixed;
   z-index: 120;
   width: min(320px, calc(100vw - 24px));
-  max-height: min(520px, calc(100vh - 32px));
+  max-height: min(520px, var(--popover-max-height, calc(100dvh - 32px)));
   overflow: auto;
   border: 1px solid color-mix(in srgb, var(--module-color) 30%, var(--line));
   border-radius: 12px;
@@ -4831,6 +4831,18 @@ button.checkbox {
   font-size: 18px;
   line-height: 1.2;
 }
+
+.calendar-event-popover-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.calendar-event-popover-actions button { min-height: 40px; }
+.calendar-event-popover-actions [data-delete-calendar-goal],
+.calendar-delete-dialog .calendar-change-options strong { color: #c83d4d; }
+.calendar-delete-dialog .calendar-change-options button:hover,
+.calendar-delete-dialog .calendar-change-options button:focus-visible { border-color: #c83d4d; }
 
 .calendar-event-popover-text {
   min-height: 24px;

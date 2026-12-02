@@ -5,7 +5,7 @@ import { goalSchedule, goalScheduleError, goalScheduleRange, goalScheduleSegment
   isRecurringGoal, recurrenceLabel, occursOnDate, defaultOccurrenceDate, goalOccurrence,
   setOccurrenceDone, goalCalendarOccurrences, matchingGoalCopies, mergeGoalCopies, restoreMergedGoalCopies
 } from "./goal-schedule.js?v=calendar-edit-2";
-import { editCalendarGoal } from "./calendar-goal-edit.js?v=calendar-edit-2";
+import { editCalendarGoal, deleteCalendarGoal } from "./calendar-goal-edit.js?v=calendar-delete-1";
 import { layoutCalendarEvents, calendarOverlapGeometry } from "./calendar-event-layout.js?v=calendar-labels-2";
 import { bindCalendarGoalGestures, consumeCalendarGestureClick } from "./calendar-goal-gestures.js?v=calendar-edit-2";
 import { renderRecurrenceControls, bindRecurrenceControls, readRecurrence, recurrenceError } from "./recurrence-ui.js?v=calendar-edit-2";
@@ -1746,6 +1746,53 @@ function requestCalendarGoalChange(change) {
   else apply('one');
 }
 
+function requestCalendarGoalDelete(goalId, occurrenceDate, anchor) {
+  const goal = state.goals.find(item => item.id === goalId);
+  if (!goal) return;
+  const original = JSON.stringify(goal);
+  const recurring = isRecurringGoal(goal);
+  const dialog = document.createElement('dialog');
+  dialog.className = 'calendar-change-dialog calendar-delete-dialog';
+  dialog.setAttribute('aria-labelledby','calendarDeleteTitle');
+  dialog.innerHTML = `<h3 id="calendarDeleteTitle">${recurring ? 'Какие повторения удалить?' : 'Удалить цель?'}</h3>
+    <p class="calendar-change-title">${escapeHtml(goal.title)}</p>
+    ${recurring ? `<p>${escapeHtml(dateFromKey(occurrenceDate).toLocaleDateString('ru-RU',{day:'numeric',month:'long',year:'numeric'}))}</p>` : ''}
+    <div class="calendar-change-options">
+      ${recurring ? `<button type="button" data-delete-calendar-scope="one"><strong>Только это событие</strong><span>Остальные повторения сохранятся</span></button>
+        <button type="button" data-delete-calendar-scope="future"><strong>Это и последующие</strong><span>Прошлые события сохранятся</span></button>
+        <button type="button" data-delete-calendar-scope="all"><strong>Всю серию</strong><span>Удалятся все повторения, включая прошлые</span></button>` :
+        '<button type="button" data-delete-calendar-scope="one"><strong>Удалить</strong></button>'}
+    </div>
+    <p class="calendar-composer-error" role="alert"></p>
+    <button type="button" class="secondary-action" data-calendar-change-cancel autofocus>Отмена</button>`;
+  const close = () => { dialog.close();dialog.remove();if(anchor?.isConnected)anchor.focus({preventScroll:true}); };
+  dialog.addEventListener('cancel',event => {event.preventDefault();close();});
+  dialog.addEventListener('keydown',event => event.stopPropagation());
+  dialog.querySelector('[data-calendar-change-cancel]').addEventListener('click',close);
+  dialog.addEventListener('click',event => {
+    if(event.target !== dialog) return;
+    const rect = dialog.getBoundingClientRect();
+    if(event.clientX<rect.left || event.clientX>rect.right || event.clientY<rect.top || event.clientY>rect.bottom) close();
+  });
+  dialog.querySelectorAll('[data-delete-calendar-scope]').forEach(button => button.addEventListener('click',() => {
+    try {
+      const current = state.goals.find(item => item.id === goalId);
+      if(JSON.stringify(current) !== original) throw new Error('Цель изменилась. Закройте окно и откройте её заново.');
+      const goals = deleteCalendarGoal(state.goals,{goalId,occurrenceDate,scope:button.dataset.deleteCalendarScope});
+      const scrollTop = qs('.calendar-time-scroll')?.scrollTop || 0;
+      state.goals = goals;
+      state.events = state.events.filter(item => item.goalId !== goalId);
+      if(state.openGoalId === goalId) {state.openGoalId=null;state.openGoalOccurrenceDate=null;}
+      close();closeCalendarEventPopover();refreshGoalViews();
+      requestAnimationFrame(() => {const scroll=qs('.calendar-time-scroll');if(scroll)scroll.scrollTop=scrollTop;});
+    } catch(error) {
+      dialog.querySelector('[role="alert"]').textContent=error.message;
+    }
+  }));
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
 function scrollCalendarToHour(hour) {
   if (state.calendarMode === "week" || state.calendarMode === "year") return;
   const calendarMain = qs(".calendar-time-scroll");
@@ -2010,7 +2057,7 @@ function openCalendarEventPopover(goalId, anchor) {
   const host = document.createElement("div");
   host.id = "calendarEventPopoverHost";
   host.innerHTML = `
-    <section class="calendar-event-popover" style="left:${left}px; top:${top}px; width:${width}px; --module-color:${area?.color || "#a65d70"}" role="dialog" aria-label="Цель в календаре">
+    <section class="calendar-event-popover" style="left:${left}px; top:${top}px; width:${width}px; --popover-max-height:${Math.max(0,window.innerHeight-top-16)}px; --module-color:${area?.color || "#a65d70"}" role="dialog" aria-label="Цель в календаре">
       <header class="calendar-event-popover-header">
         <button class="goal-toggle ${goal.done ? "done" : ""}" type="button" data-entity-goal-toggle="${goal.id}" data-occurrence-date="${goal.occurrenceDate || defaultOccurrenceDate(goal,dateKey(getToday()))}" aria-label="${goal.done ? "Вернуть цель" : "Закрыть цель"}">${goal.done ? "✓" : ""}</button>
         <button class="icon-button" type="button" data-close-calendar-event aria-label="Закрыть">×</button>
@@ -2020,7 +2067,10 @@ function openCalendarEventPopover(goalId, anchor) {
         <h3>${escapeHtml(goal.title)}</h3>
         <p>${escapeHtml(goalHasScheduledTime(goal) ? scheduledGoalTime(goal) : `${dateFromKey(goal.date).toLocaleDateString('ru-RU',{day:'numeric',month:'long'})} · Без времени`)}</p>
         ${isRecurringGoal(goal) ? `<p>${escapeHtml(recurrenceLabel(goal))} · Повторяемая цель</p>` : ""}
-        <button type="button" class="secondary-action small" data-edit-calendar-goal>${isRecurringGoal(goal) ? "Изменить серию" : "Изменить цель"}</button>
+        <div class="calendar-event-popover-actions">
+          <button type="button" class="secondary-action small" data-edit-calendar-goal>${isRecurringGoal(goal) ? "Изменить серию" : "Изменить цель"}</button>
+          <button type="button" class="secondary-action small" data-delete-calendar-goal>Удалить</button>
+        </div>
         <p class="calendar-event-popover-text">${escapeHtml(goal.description || "Описание")}</p>
         ${checklist.length ? `
           <div class="calendar-event-popover-checklist">
@@ -2040,6 +2090,9 @@ function openCalendarEventPopover(goalId, anchor) {
     const returnTo = { view:'calendar', scrollTop:qs('.calendar-time-scroll')?.scrollTop || 0 };
     activateView("today");
     openGoalWorkspace(goalId, occurrenceDate, returnTo);
+  });
+  host.querySelector('[data-delete-calendar-goal]').addEventListener('click',event => {
+    requestCalendarGoalDelete(goalId,goal.occurrenceDate || goal.date,event.currentTarget);
   });
   bindEntityGoalControls(host);
 }
@@ -5656,6 +5709,15 @@ document.addEventListener("click", (event) => {
     openCalendarEventPopover(calendarGoalId, calendarEvent);
   }
 }, true);
+
+document.addEventListener('contextmenu',event => {
+  const card = event.target.closest('.calendar-event, .month-event, .calendar-untimed-goal');
+  const goalId = card?.dataset.calendarGoalOpen || card?.querySelector('[data-goal-id]')?.dataset.goalId;
+  if(!goalId || !state.goals.some(goal => goal.id === goalId)) return;
+  event.preventDefault();
+  closeCalendarGoalComposer();
+  openCalendarEventPopover(goalId,card);
+});
 
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Enter" && event.key !== " ") return;

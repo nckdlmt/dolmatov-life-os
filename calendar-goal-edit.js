@@ -37,6 +37,27 @@ function dateState(goal, predicate, shift = 0) {
   return { doneDates:list('doneDates'), excludedDates:list('excludedDates'), completionDates:map('completionDates'), checklistDoneByDate:map('checklistDoneByDate') };
 }
 
+export function deleteCalendarGoal(goals, { goalId, occurrenceDate, scope = 'one' }) {
+  const original = goals.find(goal => goal.id === goalId);
+  if (!original) throw new Error('Цель уже удалена. Обновите календарь.');
+  if (!['one','all','future'].includes(scope)) throw new Error('Выберите, какие повторения удалить.');
+  if (!isRecurringGoal(original)) return goals.filter(goal => goal.id !== goalId);
+  if (!occursOnDate(original,occurrenceDate)) throw new Error('Это повторение уже изменилось. Обновите календарь.');
+  if (scope === 'all' || (scope === 'future' && occurrenceDate === original.date)) {
+    return goals.filter(goal => goal.id !== goalId);
+  }
+  const goal = cleanSeriesBackups(structuredClone(original));
+  if (scope === 'one') {
+    goal.excludedDates = [...new Set([...(goal.excludedDates || []),occurrenceDate])].sort();
+    // Keep completion history: completion-based series must not jump backwards
+    // when a finished occurrence is hidden from the calendar.
+  } else {
+    goal.recurrence.until = shiftDate(occurrenceDate,-1);
+    Object.assign(goal,dateState(goal,date => date < occurrenceDate));
+  }
+  return goals.map(item => item.id === goalId ? goal : item);
+}
+
 function shiftedSeries(goal, occurrenceDate, range, future) {
   const changed = calendarGoalBounds(range);
   const days = Math.round((dateMinute(range.date) - dateMinute(occurrenceDate)) / DAY);
