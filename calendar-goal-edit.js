@@ -1,4 +1,4 @@
-import { goalSchedule, goalOccurrence, isRecurringGoal, occursOnDate, recurrenceSettings, defaultOccurrenceDate } from './goal-schedule.js?v=calendar-edit-2';
+import { goalSchedule, goalOccurrence, isRecurringGoal, occursOnDate, recurrenceSettings, defaultOccurrenceDate, repeatedGoalEndDate } from './goal-schedule.js?v=calendar-edit-2';
 
 const DAY = 1440;
 const dateMinute = date => Date.parse(`${date}T00:00:00Z`) / 60000;
@@ -35,6 +35,37 @@ function dateState(goal, predicate, shift = 0) {
   const list = key => (goal[key] || []).filter(predicate).map(date => shiftDate(date,shift));
   const map = key => Object.fromEntries(Object.entries(goal[key] || {}).filter(([date]) => predicate(date)).map(([date,value]) => [shiftDate(date,shift),value]));
   return { doneDates:list('doneDates'), excludedDates:list('excludedDates'), completionDates:map('completionDates'), checklistDoneByDate:map('checklistDoneByDate') };
+}
+
+// Classification changes never alter the occurrence's date or duration, including
+// date-only goals. Splitting a series keeps its original recurrence phase.
+export function reclassifyCalendarGoal(goals, { goalId, occurrenceDate, classification, scope = 'all', newId }) {
+  const original = goals.find(goal => goal.id === goalId);
+  if (!original) throw new Error('Цель уже удалена. Обновите календарь.');
+  if (!['one','all','future'].includes(scope)) throw new Error('Выберите, какие повторения изменить.');
+  if (!classification?.areaId) throw new Error('Выберите направление.');
+  const fields = { areaId:classification.areaId, initiativeId:classification.initiativeId || null, activityId:classification.activityId || null };
+  const goal = cleanSeriesBackups(structuredClone(original));
+  if (!isRecurringGoal(goal)) return goals.map(item => item.id === goalId ? {...goal,...fields} : item);
+  if (!occursOnDate(goal,occurrenceDate)) throw new Error('Это повторение уже изменилось. Откройте цель заново.');
+  if (scope === 'all' || (scope === 'future' && occurrenceDate === goal.date)) {
+    return goals.map(item => item.id === goalId ? {...goal,...fields} : item);
+  }
+  if (!newId || goals.some(item => item.id === newId)) throw new Error('Не удалось создать отдельную цель.');
+  if (scope === 'one') {
+    const detached = cleanSeriesBackups({...goalOccurrence(goal,occurrenceDate),...fields,id:newId,type:'single',
+      completedDate:goal.completionDates?.[occurrenceDate] || (goal.doneDates?.includes(occurrenceDate) ? occurrenceDate : null)});
+    for (const key of ['recurrence','doneDates','excludedDates','completionDates','checklistDoneByDate']) delete detached[key];
+    goal.excludedDates = [...new Set([...(goal.excludedDates || []),occurrenceDate])].sort();
+    return goals.flatMap(item => item.id === goalId ? [goal,detached] : [item]);
+  }
+  const future = {...goal,...fields,id:newId,date:occurrenceDate,endDate:repeatedGoalEndDate(goal,occurrenceDate),
+    recurrence:{...goal.recurrence,anchorDate:goal.recurrence.anchorDate || goal.date},
+    ...dateState(goal,date => date >= occurrenceDate)};
+  if (recurrenceSettings(goal).basis === 'completion') future.recurrence.nextDate = defaultOccurrenceDate(goal,occurrenceDate);
+  goal.recurrence.until = shiftDate(occurrenceDate,-1);
+  Object.assign(goal,dateState(goal,date => date < occurrenceDate));
+  return goals.flatMap(item => item.id === goalId ? [goal,future] : [item]);
 }
 
 export function deleteCalendarGoal(goals, { goalId, occurrenceDate, scope = 'one' }) {

@@ -5,7 +5,7 @@ import { goalSchedule, goalScheduleError, goalScheduleRange, goalScheduleSegment
   isRecurringGoal, recurrenceLabel, occursOnDate, defaultOccurrenceDate, goalOccurrence,
   setOccurrenceDone, goalCalendarOccurrences, matchingGoalCopies, mergeGoalCopies, restoreMergedGoalCopies
 } from "./goal-schedule.js?v=calendar-edit-2";
-import { editCalendarGoal, deleteCalendarGoal } from "./calendar-goal-edit.js?v=calendar-delete-1";
+import { editCalendarGoal, deleteCalendarGoal, reclassifyCalendarGoal } from "./calendar-goal-edit.js?v=calendar-classification-1";
 import { layoutCalendarEvents, calendarOverlapGeometry } from "./calendar-event-layout.js?v=calendar-labels-2";
 import { bindCalendarGoalGestures, consumeCalendarGestureClick } from "./calendar-goal-gestures.js?v=calendar-edit-2";
 import { renderRecurrenceControls, bindRecurrenceControls, readRecurrence, recurrenceError } from "./recurrence-ui.js?v=calendar-edit-2";
@@ -1701,7 +1701,7 @@ function renderCalendar() {
   scrollCalendarToHour(5);
 }
 
-function requestCalendarGoalChange(change) {
+function requestCalendarGoalChange(change, onApplied) {
   const goal = state.goals.find(item=>item.id===change.goalId);
   if (!goal) return;
   const dialog = document.createElement('dialog');
@@ -1709,9 +1709,9 @@ function requestCalendarGoalChange(change) {
   dialog.setAttribute('aria-labelledby','calendarChangeTitle');
   const recurring = isRecurringGoal(goal);
   const formatDate = key=>dateFromKey(key).toLocaleDateString('ru-RU',{day:'numeric',month:'long'});
-  dialog.innerHTML = `<h3 id="calendarChangeTitle">${change.mode==='move'?'Перенести цель':'Изменить время'}</h3>
+  dialog.innerHTML = `<h3 id="calendarChangeTitle">${change.classification ? 'Изменить раздел цели' : change.mode==='move'?'Перенести цель':'Изменить время'}</h3>
     <p class="calendar-change-title">${escapeHtml(goal.title)}</p>
-    <p>${escapeHtml(formatDate(change.range.date))} · ${escapeHtml(goalScheduleRange(change.range))}</p>
+    <p>${change.classification ? escapeHtml(change.classificationLabel) : `${escapeHtml(formatDate(change.range.date))} · ${escapeHtml(goalScheduleRange(change.range))}`}</p>
     ${recurring ? `<p>Какие повторения изменить?</p><div class="calendar-change-options">
       <button type="button" data-calendar-scope="one"><strong>Только это событие</strong><span>Станет отдельной целью без повторения</span></button>
       <button type="button" data-calendar-scope="future"><strong>Это и последующие</strong><span>Прошлые события останутся без изменений</span></button>
@@ -1727,14 +1727,18 @@ function requestCalendarGoalChange(change) {
   const apply = scope => {
     try {
       const current = state.goals.find(item=>item.id===change.goalId);
-      if (JSON.stringify(current)!==change.original) throw new Error('Цель изменилась во время переноса. Закройте окно и повторите перенос.');
-      const goals = editCalendarGoal(state.goals,{...change,scope,newId:uid('goal')});
+      if (JSON.stringify(current)!==change.original) throw new Error('Цель изменилась. Закройте окно и откройте её заново.');
+      const newId = uid('goal');
+      const goals = (change.classification ? reclassifyCalendarGoal : editCalendarGoal)(state.goals,{...change,scope,newId});
       const scrollTop = qs('.calendar-time-scroll')?.scrollTop || 0;
       state.goals = goals;
       state.events = state.events.filter(item=>item.goalId!==change.goalId);
       if(state.openGoalId===change.goalId) {state.openGoalId=null;state.openGoalOccurrenceDate=null;}
-      close();refreshGoalViews();
-      requestAnimationFrame(()=>{const scroll=qs('.calendar-time-scroll');if(scroll)scroll.scrollTop=scrollTop;});
+      close();closeCalendarEventPopover();refreshGoalViews();
+      requestAnimationFrame(()=>{
+        const scroll=qs('.calendar-time-scroll');if(scroll)scroll.scrollTop=scrollTop;
+        onApplied?.(goals.some(item=>item.id===newId) ? newId : change.goalId);
+      });
     } catch(error) {
       dialog.querySelector('[role="alert"]').textContent=error.message;
       if (!dialog.isConnected) document.body.append(dialog);
@@ -2031,7 +2035,11 @@ function closeCalendarGoalComposer() {
   activeCalendarDraftPreview = null;
 }
 
+let calendarEventPositionCleanup = null;
+
 function closeCalendarEventPopover() {
+  calendarEventPositionCleanup?.();
+  calendarEventPositionCleanup = null;
   const host = qs("#calendarEventPopoverHost");
   if (host) host.remove();
 }
@@ -2047,7 +2055,6 @@ function openCalendarEventPopover(goalId, anchor) {
   const area = findArea(goal.areaId) || transitArea;
   const initiative = goal.initiativeId ? taxonomyInitiativeLocation(goal.initiativeId)?.initiative : null;
   const activity = goal.activityId ? taxonomyActivityLocation(goal.activityId)?.activity : null;
-  const scope = [area?.name, initiative?.name, activity?.name].filter(Boolean).join(" / ");
   const checklist = goalChecklist(goal);
   const rect = anchor.getBoundingClientRect();
   const width = Math.min(320, window.innerWidth - 24);
@@ -2063,7 +2070,19 @@ function openCalendarEventPopover(goalId, anchor) {
         <button class="icon-button" type="button" data-close-calendar-event aria-label="Закрыть">×</button>
       </header>
       <div class="calendar-event-popover-body">
-        <p class="object-editor-context">${escapeHtml(scope || "Без направления")}</p>
+        <div class="calendar-goal-scope" aria-label="Раздел цели">
+          ${[['areaId','направление',area?.name || 'Без направления'],['initiativeId','инициативу',initiative?.name || 'Без инициативы'],['activityId','активность',activity?.name || 'Без активности']].map(([key,label,name]) => `<button type="button" data-edit-calendar-classification="${key}" aria-label="Изменить ${label}: ${escapeHtml(name)}" aria-expanded="false" aria-controls="calendarClassificationForm">${escapeHtml(name)}</button>`).join('<span aria-hidden="true">/</span>')}
+        </div>
+        <form id="calendarClassificationForm" class="calendar-classification-form" hidden>
+          <label><span>Направление</span><select name="areaId" required></select></label>
+          <label><span>Инициатива</span><select name="initiativeId"></select></label>
+          <label><span>Активность</span><select name="activityId"></select></label>
+          <p class="calendar-composer-error" role="alert"></p>
+          <div class="calendar-classification-actions">
+            <button type="button" class="secondary-action small" data-cancel-classification>Отмена</button>
+            <button type="submit" class="primary-action small">Сохранить</button>
+          </div>
+        </form>
         <h3>${escapeHtml(goal.title)}</h3>
         <p>${escapeHtml(goalHasScheduledTime(goal) ? scheduledGoalTime(goal) : `${dateFromKey(goal.date).toLocaleDateString('ru-RU',{day:'numeric',month:'long'})} · Без времени`)}</p>
         ${isRecurringGoal(goal) ? `<p>${escapeHtml(recurrenceLabel(goal))} · Повторяемая цель</p>` : ""}
@@ -2084,6 +2103,20 @@ function openCalendarEventPopover(goalId, anchor) {
     </section>
   `;
   document.body.append(host);
+  const reposition = () => {
+    const popover = host.querySelector('.calendar-event-popover');
+    const bounds = anchor.getBoundingClientRect();
+    const width = Math.min(320,window.innerWidth-24);
+    const preferredLeft = bounds.right+width+12<window.innerWidth ? bounds.right+12 : bounds.left-width-12;
+    const top = Math.min(Math.max(16,bounds.top),Math.max(16,window.innerHeight-360));
+    popover.style.width = `${width}px`;
+    popover.style.left = `${Math.max(12,Math.min(preferredLeft,window.innerWidth-width-12))}px`;
+    popover.style.top = `${top}px`;
+    popover.style.setProperty('--popover-max-height',`${Math.max(0,window.innerHeight-top-16)}px`);
+  };
+  window.addEventListener('resize',reposition);
+  calendarEventPositionCleanup = () => window.removeEventListener('resize',reposition);
+  bindCalendarClassification(host,template,goal.occurrenceDate || goal.date);
   host.querySelector("[data-close-calendar-event]").addEventListener("click", closeCalendarEventPopover);
   host.querySelector("[data-edit-calendar-goal]").addEventListener("click", () => {
     const occurrenceDate = state.openGoalOccurrenceDate;
@@ -2095,6 +2128,81 @@ function openCalendarEventPopover(goalId, anchor) {
     requestCalendarGoalDelete(goalId,goal.occurrenceDate || goal.date,event.currentTarget);
   });
   bindEntityGoalControls(host);
+}
+
+function bindCalendarClassification(host, template, occurrenceDate) {
+  const form = host.querySelector('#calendarClassificationForm');
+  const triggers = [...host.querySelectorAll('[data-edit-calendar-classification]')];
+  const original = JSON.stringify(template);
+  const field = name => form.elements[name];
+  const selectableAreas = template.areaId === transitArea.id ? [...areas,transitArea] : areas;
+  const options = (items,empty) => `${empty ? `<option value="">${empty}</option>` : ''}${items.map(item=>`<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)}</option>`).join('')}`;
+  const updateActivities = () => {
+    const activities = findArea(field('areaId').value)?.initiatives?.find(item=>item.id===field('initiativeId').value)?.activities || [];
+    field('activityId').innerHTML = options(activities,'Без активности');
+    field('activityId').disabled = !activities.length;
+  };
+  const updateInitiatives = () => {
+    const initiatives = findArea(field('areaId').value)?.initiatives || [];
+    field('initiativeId').innerHTML = options(initiatives,'Без инициативы');
+    field('initiativeId').disabled = !initiatives.length;
+    updateActivities();
+  };
+  const reset = () => {
+    field('areaId').innerHTML = options(selectableAreas,'Выберите направление');
+    field('areaId').value = template.areaId || '';
+    updateInitiatives();
+    field('initiativeId').value = template.initiativeId || '';
+    updateActivities();
+    field('activityId').value = template.activityId || '';
+    form.querySelector('[role="alert"]').textContent = '';
+  };
+  let activeTrigger;
+  const close = () => {
+    form.hidden = true;
+    triggers.forEach(button=>button.setAttribute('aria-expanded','false'));
+    activeTrigger?.focus({preventScroll:true});
+  };
+  triggers.forEach(button=>button.addEventListener('click',()=>{
+    if (form.hidden) reset();
+    activeTrigger = button;
+    form.hidden = false;
+    triggers.forEach(trigger=>trigger.setAttribute('aria-expanded','true'));
+    const target = field(button.dataset.editCalendarClassification);
+    const focusTarget = target.disabled ? (field('initiativeId').disabled ? field('areaId') : field('initiativeId')) : target;
+    focusTarget.focus({preventScroll:true});
+    focusTarget.scrollIntoView({block:'nearest'});
+  }));
+  field('areaId').addEventListener('change',updateInitiatives);
+  field('initiativeId').addEventListener('change',updateActivities);
+  form.querySelector('[data-cancel-classification]').addEventListener('click',close);
+  form.addEventListener('keydown',event=>{
+    if(event.key==='Escape') {event.preventDefault();event.stopPropagation();close();}
+  });
+  form.addEventListener('submit',event=>{
+    event.preventDefault();
+    const classification = Object.fromEntries(['areaId','initiativeId','activityId'].map(key=>[key,field(key).value || null]));
+    const area = findArea(classification.areaId);
+    const initiative = area?.initiatives?.find(item=>item.id===classification.initiativeId);
+    const activity = initiative?.activities?.find(item=>item.id===classification.activityId);
+    const error = !area ? 'Выберите направление.' : classification.initiativeId && !initiative ? 'Выберите инициативу в этом направлении.' : classification.activityId && !activity ? 'Выберите активность в этой инициативе.' : '';
+    form.querySelector('[role="alert"]').textContent = error;
+    if(error) return;
+    if(Object.keys(classification).every(key=>classification[key]===(template[key] || null))) {close();return;}
+    requestCalendarGoalChange({goalId:template.id,occurrenceDate,classification,original,
+      classificationLabel:[area.name,initiative?.name,activity?.name].filter(Boolean).join(' / ')},goalId=>{
+      const anchors = [...document.querySelectorAll('[data-calendar-goal-open]')].filter(node=>node.dataset.calendarGoalOpen===goalId);
+      const anchor = anchors.find(node=>node.dataset.occurrenceDate===occurrenceDate) || anchors[0];
+      if(anchor) {
+        openCalendarEventPopover(goalId,anchor);
+        const popover = qs('#calendarEventPopoverHost');
+        const status = document.createElement('p');
+        status.className = 'calendar-classification-status';status.setAttribute('role','status');status.textContent = 'Раздел цели обновлён';
+        popover.querySelector('.calendar-goal-scope').after(status);
+        popover.querySelector('[data-edit-calendar-classification]')?.focus({preventScroll:true});
+      }
+    });
+  });
 }
 
 function calendarGoalDates(startKey, endKey, frequency) {
